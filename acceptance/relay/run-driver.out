@@ -1,0 +1,47 @@
+PASS - independent upstream report process is listening 
+PASS - gateway opened the single upstream TCP connection 
+baseline gateway tree RSS: 16956 KiB
+PASS - three colliding downstream stream-1 GETs each reached upstream once | {"bad": {"ev": "request", "path": "/report/bad", "pid": 1024, "report": "bad", "seed": 47, "size": 67108864, "stream": 5}, "fast": {"ev": "request", "path": "/report/fast", "pid": 1024, "report": "fast", "seed": 11, "size": 67108864, "stream": 1}, "slow": {"ev": "request", "path": "/report/slow", "pid": 1024, "report": "slow", "seed": 29, "size": 67108864, "stream": 3}}
+PASS - shared upstream allocated three distinct stream IDs | {'fast': 1, 'slow': 3, 'bad': 5}
+PASS - fast client was actively downloading before bad connection exit | fast_bytes=4292547
+PASS - bad client exhausted its initial downstream window | bad_bytes=65535
+PASS - bad connection received terminal GOAWAY/RST | goaway=(9, 1) error=None
+PASS - malformed HPACK connection receives GOAWAY COMPRESSION_ERROR (9) | (9, 1)
+PASS - fatal downstream HPACK error cancels only that client's upstream request | {"code": 8, "ev": "reset", "pid": 1024, "report": "bad", "sent": 131070, "stream": 5}
+PASS - generous client received final 200 and completed its 64 MiB report | done=True status=200 total=67108864 error=None
+PASS - fast report length is exactly 64 MiB with END_STREAM | total=67108864 end=True
+PASS - slow client remained stalled with only its initial window delivered | done=False total=65535 error=None
+PASS - upstream reported fast report fully sent 
+PASS - slow client recovered and received final 200 plus complete body | done=True status=200 total=67108864 error=None
+PASS - slow report is exactly 64 MiB and byte-verified without gaps/duplicates | total=67108864 end=True
+PASS - upstream reported slow report fully sent 
+PASS - gateway process-tree RSS peak increment stayed within 16 MiB | delta=384 KiB (0.38 MiB)
+PASS - gateway process survived the parallel/error scenario 
+PASS - new normal request after bad connection completes on shared upstream | status=200 total=1024 error=None
+PASS - post-error request reached upstream 
+PASS - downstream RST_STREAM cancels the matching upstream request only | {"code": 8, "ev": "reset", "pid": 1024, "report": "reset", "sent": 131070, "stream": 9}
+PASS - another client/stream continues normally after a targeted reset | status=200 total=1024 error=None
+PASS - watched upstream report completed 
+PASS - illegal header-fragment ordering -> GOAWAY PROTOCOL_ERROR (1) | code=1 frames=[(4, 0), (7, 0)]
+PASS - undecodable HPACK invalid_index -> GOAWAY COMPRESSION_ERROR (9) | code=9 frames=[(4, 0), (7, 0)]
+PASS - undecodable HPACK truncated_literal -> GOAWAY COMPRESSION_ERROR (9) | code=9 frames=[(4, 0), (7, 0)]
+PASS - undecodable HPACK bad_huffman -> GOAWAY COMPRESSION_ERROR (9) | code=9 frames=[(4, 0), (7, 0)]
+PASS - gateway still serves a normal GET after all protocol errors | status=200 total=1024 error=None
+PASS - the gateway used exactly one upstream TCP connection for every request | [{"ev": "accepted", "peer": "127.0.0.1", "pid": 1024, "port": 47764}]
+
+=== METRICS ===
+{
+  "baseline_rss_kib": 16956,
+  "fast_seconds": 11.853,
+  "peak_rss_kib": 17340,
+  "rss_delta_kib": 384,
+  "rss_delta_mib": 0.375,
+  "slow_phase_seconds": 0.605,
+  "upstream_stream_ids": {
+    "bad": 5,
+    "fast": 1,
+    "slow": 3
+  }
+}
+
+ALL RELAY ACCEPTANCE CHECKS PASSED

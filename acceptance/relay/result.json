@@ -1,0 +1,164 @@
+{
+  "checks": [
+    {
+      "detail": "",
+      "name": "independent upstream report process is listening",
+      "ok": true
+    },
+    {
+      "detail": "",
+      "name": "gateway opened the single upstream TCP connection",
+      "ok": true
+    },
+    {
+      "detail": "{\"bad\": {\"ev\": \"request\", \"path\": \"/report/bad\", \"pid\": 1324, \"report\": \"bad\", \"seed\": 47, \"size\": 67108864, \"stream\": 5}, \"fast\": {\"ev\": \"request\", \"path\": \"/report/fast\", \"pid\": 1324, \"report\": \"fast\", \"seed\": 11, \"size\": 67108864, \"stream\": 1}, \"slow\": {\"ev\": \"request\", \"path\": \"/report/slow\", \"pid\": 1324, \"report\": \"slow\", \"seed\": 29, \"size\": 67108864, \"stream\": 3}}",
+      "name": "three colliding downstream stream-1 GETs each reached upstream once",
+      "ok": true
+    },
+    {
+      "detail": "{'fast': 1, 'slow': 3, 'bad': 5}",
+      "name": "shared upstream allocated three distinct stream IDs",
+      "ok": true
+    },
+    {
+      "detail": "fast_bytes=4276164",
+      "name": "fast client was actively downloading before bad connection exit",
+      "ok": true
+    },
+    {
+      "detail": "bad_bytes=65535",
+      "name": "bad client exhausted its initial downstream window",
+      "ok": true
+    },
+    {
+      "detail": "goaway=(9, 1) error=None",
+      "name": "bad connection received terminal GOAWAY/RST",
+      "ok": true
+    },
+    {
+      "detail": "(9, 1)",
+      "name": "malformed HPACK connection receives GOAWAY COMPRESSION_ERROR (9)",
+      "ok": true
+    },
+    {
+      "detail": "{\"code\": 8, \"ev\": \"reset\", \"pid\": 1324, \"report\": \"bad\", \"sent\": 131070, \"stream\": 5}",
+      "name": "fatal downstream HPACK error cancels only that client's upstream request",
+      "ok": true
+    },
+    {
+      "detail": "done=True status=200 total=67108864 error=None",
+      "name": "generous client received final 200 and completed its 64 MiB report",
+      "ok": true
+    },
+    {
+      "detail": "total=67108864 end=True",
+      "name": "fast report length is exactly 64 MiB with END_STREAM",
+      "ok": true
+    },
+    {
+      "detail": "done=False total=65535 error=None",
+      "name": "slow client remained stalled with only its initial window delivered",
+      "ok": true
+    },
+    {
+      "detail": "",
+      "name": "upstream reported fast report fully sent",
+      "ok": true
+    },
+    {
+      "detail": "done=True status=200 total=67108864 error=None",
+      "name": "slow client recovered and received final 200 plus complete body",
+      "ok": true
+    },
+    {
+      "detail": "total=67108864 end=True",
+      "name": "slow report is exactly 64 MiB and byte-verified without gaps/duplicates",
+      "ok": true
+    },
+    {
+      "detail": "",
+      "name": "upstream reported slow report fully sent",
+      "ok": true
+    },
+    {
+      "detail": "delta=408 KiB (0.40 MiB)",
+      "name": "gateway process-tree RSS peak increment stayed within 16 MiB",
+      "ok": true
+    },
+    {
+      "detail": "",
+      "name": "gateway process survived the parallel/error scenario",
+      "ok": true
+    },
+    {
+      "detail": "status=200 total=1024 error=None",
+      "name": "new normal request after bad connection completes on shared upstream",
+      "ok": true
+    },
+    {
+      "detail": "",
+      "name": "post-error request reached upstream",
+      "ok": true
+    },
+    {
+      "detail": "{\"code\": 8, \"ev\": \"reset\", \"pid\": 1324, \"report\": \"reset\", \"sent\": 131070, \"stream\": 9}",
+      "name": "downstream RST_STREAM cancels the matching upstream request only",
+      "ok": true
+    },
+    {
+      "detail": "status=200 total=1024 error=None",
+      "name": "another client/stream continues normally after a targeted reset",
+      "ok": true
+    },
+    {
+      "detail": "",
+      "name": "watched upstream report completed",
+      "ok": true
+    },
+    {
+      "detail": "code=1 frames=[(4, 0), (7, 0)]",
+      "name": "illegal header-fragment ordering -> GOAWAY PROTOCOL_ERROR (1)",
+      "ok": true
+    },
+    {
+      "detail": "code=9 frames=[(4, 0), (7, 0)]",
+      "name": "undecodable HPACK invalid_index -> GOAWAY COMPRESSION_ERROR (9)",
+      "ok": true
+    },
+    {
+      "detail": "code=9 frames=[(4, 0), (7, 0)]",
+      "name": "undecodable HPACK truncated_literal -> GOAWAY COMPRESSION_ERROR (9)",
+      "ok": true
+    },
+    {
+      "detail": "code=9 frames=[(4, 0), (7, 0)]",
+      "name": "undecodable HPACK bad_huffman -> GOAWAY COMPRESSION_ERROR (9)",
+      "ok": true
+    },
+    {
+      "detail": "status=200 total=1024 error=None",
+      "name": "gateway still serves a normal GET after all protocol errors",
+      "ok": true
+    },
+    {
+      "detail": "[{\"ev\": \"accepted\", \"peer\": \"127.0.0.1\", \"pid\": 1324, \"port\": 56286}]",
+      "name": "the gateway used exactly one upstream TCP connection for every request",
+      "ok": true
+    }
+  ],
+  "failures": [],
+  "metrics": {
+    "baseline_rss_kib": 17004,
+    "fast_seconds": 18.034,
+    "peak_rss_kib": 17412,
+    "rss_delta_kib": 408,
+    "rss_delta_mib": 0.398,
+    "slow_phase_seconds": 0.669,
+    "upstream_stream_ids": {
+      "bad": 5,
+      "fast": 1,
+      "slow": 3
+    }
+  },
+  "ok": true
+}

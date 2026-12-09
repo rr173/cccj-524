@@ -1,0 +1,18 @@
+[upstream] {"ev": "listening", "pid": 1324, "port": 40475, "size": 67108864}
+[upstream] {"ev": "accepted", "peer": "127.0.0.1", "pid": 1324, "port": 56286}
+[upstream] {"ev": "request", "path": "/report/fast", "pid": 1324, "report": "fast", "seed": 11, "size": 67108864, "stream": 1}
+[upstream] {"ev": "request", "path": "/report/slow", "pid": 1324, "report": "slow", "seed": 29, "size": 67108864, "stream": 3}
+[upstream] {"ev": "request", "path": "/report/bad", "pid": 1324, "report": "bad", "seed": 47, "size": 67108864, "stream": 5}
+[upstream] {"code": 8, "ev": "reset", "pid": 1324, "report": "bad", "sent": 131070, "stream": 5}
+[upstream] {"bytes": 67108864, "ev": "complete", "pid": 1324, "report": "fast", "stream": 1}
+[upstream] {"bytes": 67108864, "ev": "complete", "pid": 1324, "report": "slow", "stream": 3}
+[upstream] {"ev": "request", "path": "/small/after", "pid": 1324, "report": "after", "seed": 18, "size": 1024, "stream": 7}
+[upstream] {"bytes": 1024, "ev": "complete", "pid": 1324, "report": "after", "stream": 7}
+[upstream] {"ev": "request", "path": "/report/reset", "pid": 1324, "report": "reset", "seed": 71, "size": 67108864, "stream": 9}
+[upstream] {"code": 8, "ev": "reset", "pid": 1324, "report": "reset", "sent": 131070, "stream": 9}
+[upstream] {"ev": "request", "path": "/small/watch", "pid": 1324, "report": "watch", "seed": 23, "size": 1024, "stream": 11}
+[upstream] {"bytes": 1024, "ev": "complete", "pid": 1324, "report": "watch", "stream": 11}
+[upstream] {"ev": "request", "path": "/small/final", "pid": 1324, "report": "final", "seed": 10, "size": 1024, "stream": 13}
+[upstream] {"bytes": 1024, "ev": "complete", "pid": 1324, "report": "final", "stream": 13}
+[upstream] {"ev": "peer_closed", "pid": 1324}
+[upstream] {"ev": "exit", "pid": 1324}
