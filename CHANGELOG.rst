@@ -31,6 +31,31 @@ dev
 - Added ``h2.events.RequestHeaderListSizeExceeded`` (aliases
   ``RequestHeaderQuotaExceeded`` and ``HeaderListSizeExceeded``) and
   ``h2.exceptions.HeaderCompressionError``.
+- Added an opt-in server-side gRPC request body receive mode:
+  ``H2Configuration(grpc_receive_mode=True)``, also settable on
+  ``H2Connection``, with ``grpc_max_message_size`` (per-message limit,
+  default 4 MiB) and ``grpc_message_budget`` (optional connection-wide
+  payload budget). When enabled, inbound requests whose initial headers
+  carry a ``content-type`` of ``application/grpc`` deliver their request
+  body as one ``GrpcMessageReceived`` event per complete gRPC message
+  (compression flag 0, 4-byte big-endian length, payload) instead of raw
+  ``DataReceived`` events, and h2 acknowledges the flow-controlled bytes of
+  those streams itself, padding included. An unsupported compression flag, a
+  declared length over the per-message limit, an incomplete message at the
+  end of the request (via DATA or trailers), or a message that does not fit
+  the remaining connection budget produces a ``GrpcMessageError`` event
+  (carrying the stream ID, a ``GrpcErrorKind`` and a human-readable reason)
+  and an automatic ``RST_STREAM`` for that stream, while the connection and
+  all other streams keep running; messages completed before the failure are
+  still delivered. Admitted-but-incomplete messages occupy the budget at
+  their declared length, delivered messages keep occupying it until the
+  application releases them with ``H2Connection.release_grpc_message``, and
+  incomplete messages free their reservation when their stream ends or is
+  reset. Requests without a gRPC content type, and all traffic when the
+  mode is disabled, are unaffected.
+- Added ``h2.events.GrpcMessageReceived``, ``h2.events.GrpcMessageError``
+  and ``h2.grpc.GrpcErrorKind`` (also importable as
+  ``h2.events.GrpcErrorKind``).
 
 **Bugfixes**
 

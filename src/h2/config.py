@@ -170,6 +170,48 @@ class H2Configuration:
 
     :type request_header_list_size_limit: ``int`` or ``None``
 
+    :param grpc_receive_mode: Enables the optional server-side gRPC request
+        body receive mode. When ``True`` on a server connection
+        (``client_side=False``), inbound requests whose initial headers carry
+        a ``content-type`` of ``application/grpc`` have their request bodies
+        reassembled into individual gRPC messages: instead of
+        :class:`DataReceived <h2.events.DataReceived>` events, the
+        application receives one :class:`GrpcMessageReceived
+        <h2.events.GrpcMessageReceived>` event per complete message, and
+        h2 acknowledges the flow-controlled bytes of those streams itself.
+        Malformed messages are rejected with a :class:`GrpcMessageError
+        <h2.events.GrpcMessageError>` event and an automatic ``RST_STREAM``.
+        Requests without a gRPC content type, and all traffic when this
+        option is ``False`` (the default), keep the legacy raw-DATA
+        behaviour. Has no effect on client connections.
+
+        .. versionadded:: 4.5.0
+
+    :type grpc_receive_mode: ``bool``
+
+    :param grpc_max_message_size: The largest acceptable gRPC message payload
+        in bytes, enforced against the 4-byte length prefix of each message
+        when ``grpc_receive_mode`` is enabled. A message whose declared
+        length exceeds this limit is rejected with a stream reset. Defaults
+        to 4 MiB.
+
+        .. versionadded:: 4.5.0
+
+    :type grpc_max_message_size: ``int``
+
+    :param grpc_message_budget: An optional connection-wide budget, in bytes,
+        for gRPC message payloads when ``grpc_receive_mode`` is enabled.
+        An admitted but not yet complete message occupies the budget at its
+        declared length; a delivered message keeps occupying the budget until
+        the application releases it with :meth:`H2Connection.
+        release_grpc_message <h2.connection.H2Connection.release_grpc_message>`.
+        A message that does not fit in the remaining budget is rejected with
+        a stream reset. ``None`` (the default) disables the budget.
+
+        .. versionadded:: 4.5.0
+
+    :type grpc_message_budget: ``int`` or ``None``
+
     :param logger: A logger that conforms to the requirements for this module,
         those being no I/O and no context switches, which is needed in order
         to run in asynchronous operation.
@@ -195,6 +237,7 @@ class H2Configuration:
     normalize_inbound_headers = _BooleanConfigOption(
         "normalize_inbound_headers",
     )
+    grpc_receive_mode = _BooleanConfigOption("grpc_receive_mode")
 
     def __init__(self,
                  client_side: bool = True,
@@ -207,6 +250,9 @@ class H2Configuration:
                  request_header_list_size_limit: int | None = None,
                  request_header_quota: int | None = None,
                  header_list_size_limit: int | None = None,
+                 grpc_receive_mode: bool = False,
+                 grpc_max_message_size: int = 4 * 1024 * 1024,
+                 grpc_message_budget: int | None = None,
                  logger: DummyLogger | OutputLogger | None = None) -> None:
         self.client_side = client_side
         self.header_encoding = header_encoding
@@ -235,6 +281,10 @@ class H2Configuration:
             request_header_list_size_limit = alias_value
         self.request_header_list_size_limit = request_header_list_size_limit
 
+        self.grpc_receive_mode = grpc_receive_mode
+        self.grpc_max_message_size = grpc_max_message_size
+        self.grpc_message_budget = grpc_message_budget
+
         self.logger = logger or DummyLogger(__name__)
 
     @property
@@ -251,7 +301,7 @@ class H2Configuration:
     def request_header_list_size_limit(self, value: int | None) -> None:
         if value is not None:
             if isinstance(value, bool) or not isinstance(value, int):
-                msg = "request_header_list_size_limit must be an int or None"  # noqa: TRY004
+                msg = "request_header_list_size_limit must be an int or None"
                 raise ValueError(msg)
             if value < 1:
                 msg = "request_header_list_size_limit must be a positive integer"
@@ -279,6 +329,44 @@ class H2Configuration:
     @header_list_size_limit.setter
     def header_list_size_limit(self, value: int | None) -> None:
         self.request_header_list_size_limit = value
+
+    @property
+    def grpc_max_message_size(self) -> int:
+        """
+        The largest acceptable gRPC message payload in bytes, enforced
+        against the declared length of each message received in gRPC receive
+        mode.
+        """
+        return self._grpc_max_message_size
+
+    @grpc_max_message_size.setter
+    def grpc_max_message_size(self, value: int) -> None:
+        if isinstance(value, bool) or not isinstance(value, int):
+            msg = "grpc_max_message_size must be an int"
+            raise ValueError(msg)  # noqa: TRY004
+        if value < 1:
+            msg = "grpc_max_message_size must be a positive integer"
+            raise ValueError(msg)
+        self._grpc_max_message_size = value
+
+    @property
+    def grpc_message_budget(self) -> int | None:
+        """
+        The connection-wide budget in bytes for gRPC message payloads, or
+        ``None`` when no budget is enforced.
+        """
+        return self._grpc_message_budget
+
+    @grpc_message_budget.setter
+    def grpc_message_budget(self, value: int | None) -> None:
+        if value is not None:
+            if isinstance(value, bool) or not isinstance(value, int):
+                msg = "grpc_message_budget must be an int or None"
+                raise ValueError(msg)
+            if value < 1:
+                msg = "grpc_message_budget must be a positive integer"
+                raise ValueError(msg)
+        self._grpc_message_budget = value
 
     @property
     def header_encoding(self) -> bool | str | None:

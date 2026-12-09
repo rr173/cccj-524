@@ -50,6 +50,12 @@ Events
 .. autoclass:: h2.events.DataReceived
    :members:
 
+.. autoclass:: h2.events.GrpcMessageReceived
+   :members:
+
+.. autoclass:: h2.events.GrpcMessageError
+   :members:
+
 .. autoclass:: h2.events.WindowUpdated
    :members:
 
@@ -161,6 +167,14 @@ HTTP/2 Error Codes
 
 .. automodule:: h2.errors
    :members:
+
+
+gRPC Receive Mode
+-----------------
+
+.. autoclass:: h2.grpc.GrpcErrorKind
+   :members:
+   :undoc-members:
 
 
 Settings

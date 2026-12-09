@@ -323,3 +323,59 @@ a certain number of bytes have been freed up.
 
 For most applications, this method should be preferred to the manual flow
 control mechanism.
+
+Receiving gRPC Requests
+-----------------------
+
+.. versionadded:: 4.5.0
+
+Servers that accept gRPC requests usually do not want to reassemble the
+gRPC message framing out of raw ``DATA`` frames themselves. When
+:attr:`grpc_receive_mode <h2.config.H2Configuration.grpc_receive_mode>` is
+enabled on a server connection, h2 does this work for requests whose
+initial headers carry a ``content-type`` of ``application/grpc``: the
+request body is parsed as a sequence of gRPC messages (a one-byte
+compression flag, which must be ``0``, a four-byte big-endian length, and
+the payload), and each complete message is delivered in a
+:class:`GrpcMessageReceived <h2.events.GrpcMessageReceived>` event instead
+of the usual :class:`DataReceived <h2.events.DataReceived>` events. DATA
+frame boundaries, network chunking, padding, and several messages sharing
+one frame are all invisible to the application. Request headers, trailers
+and the normal end of the stream are still delivered as the usual
+:class:`RequestReceived <h2.events.RequestReceived>`,
+:class:`TrailersReceived <h2.events.TrailersReceived>` and
+:class:`StreamEnded <h2.events.StreamEnded>` events.
+
+Requests that do not carry a gRPC content type are unaffected: they keep
+delivering raw :class:`DataReceived <h2.events.DataReceived>` events, and
+the application keeps acknowledging their flow-controlled bytes itself. For
+streams in gRPC mode, h2 acknowledges the flow-controlled bytes (padding
+included) on its own: the application must not call
+:meth:`acknowledge_received_data
+<h2.connection.H2Connection.acknowledge_received_data>` for them.
+
+A message that cannot be accepted -- an unsupported compression flag, a
+declared length above
+:attr:`grpc_max_message_size
+<h2.config.H2Configuration.grpc_max_message_size>`, a request body that
+ends in the middle of a message, or a message that does not fit the
+remaining connection budget -- is reported with a
+:class:`GrpcMessageError <h2.events.GrpcMessageError>` event carrying the
+stream ID and the reason, and h2 resets that stream. The connection and
+all other streams keep running, and any messages that were completed before
+the failure are still delivered.
+
+Because delivered messages are handed to the application before they are
+processed, a connection-wide budget bounds how many payload bytes may be
+outstanding at any time. When
+:attr:`grpc_message_budget
+<h2.config.H2Configuration.grpc_message_budget>` is set, an admitted but
+incomplete message occupies the budget at its declared length, and a
+delivered message keeps occupying it until the application releases it with
+:meth:`release_grpc_message
+<h2.connection.H2Connection.release_grpc_message>`. Messages may be
+released in any order; releasing a message twice is a no-op. When a stream
+ends or is reset, an incomplete message frees its reservation, while
+delivered messages stay charged until released. A message that does not fit
+in the remaining budget is rejected with a stream reset, so a slow
+application cannot be overwhelmed by a fast peer.

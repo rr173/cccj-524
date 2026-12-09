@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .errors import ErrorCodes
+from .grpc import GrpcErrorKind  # noqa: TC001
 from .settings import ChangedSetting, SettingCodes, Settings, _setting_code_from_int
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -389,6 +390,106 @@ class DataReceived(Event):
                 self.flow_controlled_length,
                 _bytes_representation(self.data[:20]) if self.data else "",
             )
+        )
+
+
+@dataclass(**kw_only)
+class GrpcMessageReceived(Event):
+    """
+    The GrpcMessageReceived event is fired for each complete gRPC message
+    reassembled from the request body of a stream that is in the server-side
+    gRPC receive mode (see :attr:`H2Configuration.grpc_receive_mode
+    <h2.config.H2Configuration.grpc_receive_mode>`).
+
+    The event carries the raw message payload exactly as framed by the peer:
+    the 1-byte compression flag and the 4-byte length prefix are stripped, and
+    any HTTP/2-level chunking (DATA frame boundaries, padding, or several
+    messages sharing one frame) is invisible here. Empty messages are
+    delivered with ``data`` set to ``b""``.
+
+    Each delivered message holds a share of the connection-wide gRPC message
+    payload budget (if one is configured) until the application releases it
+    with :meth:`H2Connection.release_grpc_message
+    <h2.connection.H2Connection.release_grpc_message>`, passing the
+    ``stream_id`` and ``message_id`` from this event.
+
+    .. versionadded:: 4.5.0
+    """
+
+    stream_id: int
+    """The Stream ID for the stream this message was received on."""
+
+    message_id: int
+    """
+    The identifier of this message within its stream. Message identifiers
+    start at ``0`` and increase by one for every message received on the same
+    stream. Together with ``stream_id`` this identifies the message for
+    :meth:`H2Connection.release_grpc_message
+    <h2.connection.H2Connection.release_grpc_message>`.
+    """
+
+    data: bytes
+    """The raw message payload, without the gRPC message prefix."""
+
+    stream_ended: StreamEnded | None = None
+    """
+    If this message completed the request (that is, the DATA frame that
+    carried its final bytes also ended the stream), the associated
+    :class:`StreamEnded <h2.events.StreamEnded>` event will be available
+    here.
+    """
+
+    def __repr__(self) -> str:
+        return (
+            "<GrpcMessageReceived stream_id:{}, "
+            "message_id:{}, "
+            "data:{}>".format(
+                self.stream_id,
+                self.message_id,
+                _bytes_representation(self.data[:20]) if self.data else "",
+            )
+        )
+
+
+@dataclass(**kw_only)
+class GrpcMessageError(Event):
+    """
+    The GrpcMessageError event is fired when a stream in the server-side gRPC
+    receive mode cannot accept an incoming message. The ``kind`` and
+    human-readable ``reason`` describe the failure; h2 has already queued a
+    ``RST_STREAM`` frame for the stream using ``error_code`` and discarded
+    the remainder of the request body. Messages that were completed before
+    the failure (including messages completed by the same DATA frame) have
+    already been delivered as :class:`GrpcMessageReceived
+    <h2.events.GrpcMessageReceived>` events, and the failed request is never
+    reported as normally ended. The connection and all other streams keep
+    running.
+
+    .. versionadded:: 4.5.0
+    """
+
+    stream_id: int
+    """The Stream ID of the request whose message could not be received."""
+
+    kind: GrpcErrorKind
+    """The classification of the failure."""
+
+    reason: str
+    """A human-readable description of why the message was rejected."""
+
+    error_code: ErrorCodes | int
+    """The HTTP/2 error code used for the automatically sent ``RST_STREAM``."""
+
+    remote_reset: bool = False
+    """
+    Whether the reset was triggered by the remote peer. Always ``False`` for
+    this event, which describes a local rejection.
+    """
+
+    def __repr__(self) -> str:
+        return (
+            f"<GrpcMessageError stream_id:{self.stream_id}, "
+            f"kind:{self.kind.name}, error_code:{self.error_code!s}>"
         )
 
 

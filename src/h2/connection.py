@@ -35,6 +35,8 @@ from .events import (
     AlternativeServiceAvailable,
     ConnectionTerminated,
     Event,
+    GrpcMessageError,
+    GrpcMessageReceived,
     InformationalResponseReceived,
     PingAckReceived,
     PingReceived,
@@ -44,6 +46,7 @@ from .events import (
     RequestReceived,
     ResponseReceived,
     SettingsAcknowledged,
+    StreamEnded,
     TrailersReceived,
     UnknownFrameReceived,
     WindowUpdated,
@@ -61,6 +64,13 @@ from .exceptions import (
     TooManyStreamsError,
 )
 from .frame_buffer import FrameBuffer
+from .grpc import (
+    GRPC_FAILURE_ERROR_CODES,
+    GrpcMessageBudget,
+    GrpcMessageFailure,
+    GrpcStreamReceiver,
+    is_grpc_request,
+)
 from .header_quota import HeaderBlockQuotaOutcome, decode_request_header_block
 from .settings import ChangedSetting, SettingCodes, Settings
 from .stream import H2Stream, StreamClosedBy
@@ -403,6 +413,16 @@ class H2Connection:
             max_window_size=self.local_settings.initial_window_size,
         )
 
+        # State for the optional server-side gRPC receive mode: the
+        # connection-wide message payload budget, and the per-stream message
+        # reassemblers for inbound requests carrying a gRPC content type.
+        # Both are only populated when ``config.grpc_receive_mode`` is
+        # enabled; streams not in gRPC mode never appear in the mapping.
+        self._grpc_budget = GrpcMessageBudget(
+            limit=self.config.grpc_message_budget,
+        )
+        self._grpc_receivers: dict[int, GrpcStreamReceiver] = {}
+
         # When in doubt use dict-dispatch.
         self._frame_dispatch_table: dict[type[Frame], Callable] = {  # type: ignore
             HeadersFrame: self._receive_headers_frame,
@@ -465,6 +485,102 @@ class H2Connection:
     @header_list_size_limit.setter
     def header_list_size_limit(self, value: int | None) -> None:
         self.config.header_list_size_limit = value
+
+    @property
+    def grpc_receive_mode(self) -> bool:
+        """
+        Whether the optional server-side gRPC request body receive mode is
+        enabled, proxied from :attr:`H2Configuration.grpc_receive_mode
+        <h2.config.H2Configuration.grpc_receive_mode>`.
+
+        When enabled, inbound requests whose initial headers carry a
+        ``content-type`` of ``application/grpc`` deliver their request body
+        as one :class:`GrpcMessageReceived
+        <h2.events.GrpcMessageReceived>` event per complete gRPC message
+        instead of raw :class:`DataReceived <h2.events.DataReceived>` events,
+        and h2 acknowledges the flow-controlled bytes of those streams
+        itself. Toggling this after the connection is constructed affects
+        only requests whose headers have not yet been received.
+
+        .. versionadded:: 4.5.0
+        """
+        return self.config.grpc_receive_mode
+
+    @grpc_receive_mode.setter
+    def grpc_receive_mode(self, value: bool) -> None:
+        self.config.grpc_receive_mode = value
+
+    @property
+    def grpc_max_message_size(self) -> int:
+        """
+        The largest acceptable gRPC message payload in bytes, proxied from
+        :attr:`H2Configuration.grpc_max_message_size
+        <h2.config.H2Configuration.grpc_max_message_size>`. Applies to
+        streams whose gRPC receive mode begins after the change.
+
+        .. versionadded:: 4.5.0
+        """
+        return self.config.grpc_max_message_size
+
+    @grpc_max_message_size.setter
+    def grpc_max_message_size(self, value: int) -> None:
+        self.config.grpc_max_message_size = value
+
+    @property
+    def grpc_message_budget(self) -> int | None:
+        """
+        The connection-wide budget in bytes for gRPC message payloads, or
+        ``None`` when no budget is enforced. Setting this adjusts the budget
+        of the live connection: bytes already in use are kept, so lowering
+        the budget below the amount currently in use only takes effect as
+        messages are released.
+
+        .. versionadded:: 4.5.0
+        """
+        return self._grpc_budget.limit
+
+    @grpc_message_budget.setter
+    def grpc_message_budget(self, value: int | None) -> None:
+        self.config.grpc_message_budget = value
+        self._grpc_budget.limit = self.config.grpc_message_budget
+
+    @property
+    def grpc_budget_in_use(self) -> int:
+        """
+        The number of gRPC message payload bytes currently charged against
+        the connection budget: the declared length of every admitted but
+        incomplete message, plus the size of every delivered message the
+        application has not yet released.
+
+        .. versionadded:: 4.5.0
+        """
+        return self._grpc_budget.in_use
+
+    def release_grpc_message(self, stream_id: int, message_id: int) -> None:
+        """
+        Release the connection budget held by a gRPC message that was
+        delivered in a :class:`GrpcMessageReceived
+        <h2.events.GrpcMessageReceived>` event.
+
+        Delivered messages keep occupying the connection message budget until
+        the application releases them with this method. Messages may be
+        released in any order. Releasing a message that is not currently
+        held -- including releasing the same message twice -- is a no-op and
+        never returns extra budget.
+
+        .. versionadded:: 4.5.0
+
+        :param stream_id: The ID of the stream the message was received on.
+        :type stream_id: ``int``
+        :param message_id: The message identifier from the event.
+        :type message_id: ``int``
+        :returns: Nothing
+        :rtype: ``None``
+        """
+        self.config.logger.debug(
+            "Release gRPC message %d on stream ID %d", message_id, stream_id,
+        )
+        self._grpc_budget.release(stream_id, message_id)
 
     def _open_streams(self, remainder: int) -> int:
         """
@@ -1116,6 +1232,7 @@ class H2Connection:
         self.state_machine.process_input(ConnectionInputs.SEND_RST_STREAM)
         stream = self._get_stream_by_id(stream_id)
         frames = stream.reset_stream(error_code)
+        self._abandon_grpc_stream(stream_id)
         self._prepare_for_sending(frames)
 
     def close_connection(self,
@@ -1663,12 +1780,18 @@ class H2Connection:
             and frame.stream_id not in self.streams
         )
 
+        headers: Iterable[Header]
         if quota_applies:
+            # quota_applies implies that the limit is configured.
+            assert quota_limit is not None
             outcome = decode_request_header_block(
                 self.decoder, frame.data, quota_limit,
             )
             if outcome.exceeded:
                 return self._reject_headers_over_quota(frame, outcome)
+            # A within-quota block always has its decoded headers available;
+            # they are only discarded once the quota is crossed.
+            assert outcome.headers is not None
             headers = outcome.headers
         else:
             # Let's decode the headers. We handle headers as bytes internally up
@@ -1697,7 +1820,82 @@ class H2Connection:
             stream_events.extend(p_events)
             assert not p_frames
 
+        # The optional gRPC receive mode takes over the request body of
+        # inbound requests carrying a gRPC content type, and validates the
+        # end of the request body when trailers arrive on such a stream.
+        grpc_result = self._grpc_headers_received(
+            stream, frame, headers, stream_events,
+        )
+        if grpc_result is not None:
+            grpc_frames, grpc_events = grpc_result
+            return frames + grpc_frames, events + grpc_events
+
         return frames, events + stream_events
+
+    def _grpc_headers_received(self,
+                               stream: H2Stream,
+                               frame: HeadersFrame,
+                               headers: Iterable[Header],
+                               stream_events: list[Event]) -> tuple[list[Frame], list[Event]] | None:
+        """
+        Apply the gRPC receive mode to a received HEADERS frame.
+
+        Returns ``None`` when the frame needs no gRPC-specific handling and
+        the caller should deliver ``stream_events`` unchanged. Otherwise
+        returns the ``(frames, events)`` to deliver instead: either the
+        original events (a clean gRPC stream start or end), or a
+        :class:`GrpcMessageError <h2.events.GrpcMessageError>` event plus a
+        ``RST_STREAM`` frame when the request body ended with an incomplete
+        message.
+        """
+        receiver = self._grpc_receivers.get(frame.stream_id)
+        if receiver is not None:
+            # A HEADERS frame on a stream that is already in gRPC mode is the
+            # request trailers. h2 requires trailers to carry END_STREAM, so
+            # the request body is finished here: it must end exactly on a
+            # message boundary.
+            del self._grpc_receivers[frame.stream_id]
+            failure = receiver.finish()
+            receiver.abandon()
+            if failure is None:
+                return [], stream_events
+            rst_frames = stream.reset_stream(
+                GRPC_FAILURE_ERROR_CODES[failure.kind],
+            )
+            return rst_frames, [self._grpc_error_event(frame.stream_id, failure)]
+
+        if (
+            self.config.grpc_receive_mode
+            and not self.config.client_side
+            and stream_events
+            and isinstance(stream_events[0], RequestReceived)
+            and "END_STREAM" not in frame.flags
+            and is_grpc_request(headers)
+        ):
+            self.config.logger.debug(
+                "Stream ID %d entered gRPC receive mode", frame.stream_id,
+            )
+            self._grpc_receivers[frame.stream_id] = GrpcStreamReceiver(
+                stream_id=frame.stream_id,
+                max_message_size=self.config.grpc_max_message_size,
+                budget=self._grpc_budget,
+            )
+            return [], stream_events
+
+        return None
+
+    @staticmethod
+    def _grpc_error_event(stream_id: int, failure: GrpcMessageFailure) -> GrpcMessageError:
+        """
+        Build the event reporting a failed gRPC message to the application.
+        """
+        return GrpcMessageError(
+            stream_id=stream_id,
+            kind=failure.kind,
+            reason=failure.detail,
+            error_code=GRPC_FAILURE_ERROR_CODES[failure.kind],
+            remote_reset=False,
+        )
 
     def _reject_headers_over_quota(
         self,
@@ -1744,7 +1942,7 @@ class H2Connection:
                 f"{outcome.quota} bytes"
             ),
         )
-        return frames, events + [event]
+        return frames, [*events, event]
 
     def _receive_push_promise_frame(self, frame: PushPromiseFrame) -> tuple[list[Frame], list[Event]]:
         """
@@ -1871,7 +2069,82 @@ class H2Connection:
             # internal state.
             return self._handle_data_on_closed_stream(events, e, frame)
 
+        receiver = self._grpc_receivers.get(frame.stream_id)
+        if receiver is not None:
+            return self._grpc_data_received(
+                stream, receiver, frame, flow_controlled_length,
+                frames, events, stream_events,
+            )
+
         return frames, events + stream_events
+
+    def _grpc_data_received(self,
+                            stream: H2Stream,
+                            receiver: GrpcStreamReceiver,
+                            frame: DataFrame,
+                            flow_controlled_length: int,
+                            frames: list[Frame],
+                            events: list[Event],
+                            stream_events: list[Event]) -> tuple[list[Frame], list[Event]]:
+        """
+        Process a DATA frame for a stream in gRPC receive mode.
+
+        The raw :class:`DataReceived <h2.events.DataReceived>` event is
+        replaced by one :class:`GrpcMessageReceived
+        <h2.events.GrpcMessageReceived>` event per complete message. h2
+        acknowledges the flow-controlled bytes of these streams itself,
+        including padding, exactly once per DATA frame. A message that
+        cannot be parsed or admitted, or a request body that ends in the
+        middle of a message, resets the stream and is reported with a
+        :class:`GrpcMessageError <h2.events.GrpcMessageError>` event instead
+        of a normal end; messages completed before the failure are still
+        delivered.
+        """
+        # h2 is responsible for the flow control acknowledgement of
+        # gRPC-mode streams. This must happen for every DATA frame on the
+        # stream, whatever happens to the messages inside, so that the
+        # connection and stream windows are returned exactly once.
+        self.acknowledge_received_data(flow_controlled_length, frame.stream_id)
+
+        end_stream = "END_STREAM" in frame.flags
+        stream_ended = next(
+            (e for e in stream_events if isinstance(e, StreamEnded)), None,
+        )
+
+        grpc_events: list[Event] = []
+        last_message: GrpcMessageReceived | None = None
+        messages, failure = receiver.feed(frame.data)
+        for message_id, payload in messages:
+            last_message = GrpcMessageReceived(
+                stream_id=frame.stream_id,
+                message_id=message_id,
+                data=payload,
+            )
+            grpc_events.append(last_message)
+
+        if failure is None and end_stream:
+            failure = receiver.finish()
+
+        if failure is not None:
+            # The request cannot complete normally: reset it. The incomplete
+            # message's budget reservation is returned; delivered messages
+            # stay charged until the application releases them.
+            del self._grpc_receivers[frame.stream_id]
+            receiver.abandon()
+            rst_frames = stream.reset_stream(
+                GRPC_FAILURE_ERROR_CODES[failure.kind],
+            )
+            grpc_events.append(self._grpc_error_event(frame.stream_id, failure))
+            return frames + rst_frames, events + grpc_events
+
+        if end_stream:
+            del self._grpc_receivers[frame.stream_id]
+            assert stream_ended is not None
+            if last_message is not None:
+                last_message.stream_ended = stream_ended
+            grpc_events.append(stream_ended)
+
+        return frames, events + grpc_events
 
     def _receive_settings_frame(self, frame: SettingsFrame) -> tuple[list[Frame], list[Event]]:
         """
@@ -1967,6 +2240,7 @@ class H2Connection:
         events = self.state_machine.process_input(
             ConnectionInputs.RECV_RST_STREAM,
         )
+        self._abandon_grpc_stream(frame.stream_id)
         try:
             stream = self._get_stream_by_id(frame.stream_id)
         except NoSuchStreamError:
@@ -1977,6 +2251,20 @@ class H2Connection:
             stream_frames, stream_events = stream.stream_reset(frame)
 
         return stream_frames, events + stream_events
+
+    def _abandon_grpc_stream(self, stream_id: int) -> None:
+        """
+        Discard the gRPC receiver of a stream that has ended or been reset,
+        returning the budget reservation of any incomplete message. Messages
+        that were already delivered stay charged against the connection
+        budget until the application releases them.
+        """
+        receiver = self._grpc_receivers.pop(stream_id, None)
+        if receiver is not None:
+            self.config.logger.debug(
+                "Abandoning gRPC receive state of stream ID %d", stream_id,
+            )
+            receiver.abandon()
 
     def _receive_priority_frame(self, frame: HeadersFrame | PriorityFrame) -> tuple[list[Frame], list[Event]]:
         """
