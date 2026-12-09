@@ -40,6 +40,7 @@ from .events import (
     PingReceived,
     PriorityUpdated,
     RemoteSettingsChanged,
+    RequestHeaderListSizeExceeded,
     RequestReceived,
     ResponseReceived,
     SettingsAcknowledged,
@@ -60,6 +61,7 @@ from .exceptions import (
     TooManyStreamsError,
 )
 from .frame_buffer import FrameBuffer
+from .header_quota import HeaderBlockQuotaOutcome, decode_request_header_block
 from .settings import ChangedSetting, SettingCodes, Settings
 from .stream import H2Stream, StreamClosedBy
 from .utilities import SizeLimitDict, guard_increment_window
@@ -422,6 +424,47 @@ class H2Connection:
             return
         self._data_to_send += b"".join(f.serialize() for f in frames)
         assert all(f.body_len <= self.max_outbound_frame_size for f in frames)
+
+    @property
+    def request_header_list_size_limit(self) -> int | None:
+        """
+        The per-connection request header quota in bytes, proxied from
+        :attr:`H2Configuration.request_header_list_size_limit
+        <h2.config.H2Configuration.request_header_list_size_limit>`.
+
+        Setting this after the connection is constructed (and before the
+        relevant request headers are processed) enables or adjusts the
+        stream-level quota rejection for inbound initial requests on a server
+        connection. ``None`` disables the feature and restores the legacy
+        connection-wide header-list enforcement.
+        """
+        return self.config.request_header_list_size_limit
+
+    @request_header_list_size_limit.setter
+    def request_header_list_size_limit(self, value: int | None) -> None:
+        self.config.request_header_list_size_limit = value
+
+    @property
+    def request_header_quota(self) -> int | None:
+        """
+        Alias for :attr:`request_header_list_size_limit`.
+        """
+        return self.config.request_header_quota
+
+    @request_header_quota.setter
+    def request_header_quota(self, value: int | None) -> None:
+        self.config.request_header_quota = value
+
+    @property
+    def header_list_size_limit(self) -> int | None:
+        """
+        Alias for :attr:`request_header_list_size_limit`.
+        """
+        return self.config.header_list_size_limit
+
+    @header_list_size_limit.setter
+    def header_list_size_limit(self, value: int | None) -> None:
+        self.config.header_list_size_limit = value
 
     def _open_streams(self, remainder: int) -> int:
         """
@@ -1605,10 +1648,33 @@ class H2Connection:
                 msg = f"Max inbound streams is {max_open_streams}, {value} open"
                 raise TooManyStreamsError(msg)
 
-        # Let's decode the headers. We handle headers as bytes internally up
-        # until we hang them off the event, at which point we may optionally
-        # convert them to unicode.
-        headers = _decode_headers(self.decoder, frame.data)
+        # A per-connection request header quota may be enabled for server
+        # connections. It applies only to the INITIAL request of an inbound
+        # new stream: a HEADERS frame for a stream we already know is either
+        # trailers (or otherwise belongs to an existing stream) and keeps the
+        # legacy decode path. When the quota is enabled the quota-aware decoder
+        # walks the whole block (keeping HPACK state and validation intact)
+        # and accounts for the RFC 7540 header-list size without
+        # materialising a huge decoded list.
+        quota_limit = self.config.request_header_list_size_limit
+        quota_applies = (
+            quota_limit is not None
+            and not self.config.client_side
+            and frame.stream_id not in self.streams
+        )
+
+        if quota_applies:
+            outcome = decode_request_header_block(
+                self.decoder, frame.data, quota_limit,
+            )
+            if outcome.exceeded:
+                return self._reject_headers_over_quota(frame, outcome)
+            headers = outcome.headers
+        else:
+            # Let's decode the headers. We handle headers as bytes internally up
+            # until we hang them off the event, at which point we may optionally
+            # convert them to unicode.
+            headers = _decode_headers(self.decoder, frame.data)
 
         events = self.state_machine.process_input(
             ConnectionInputs.RECV_HEADERS,
@@ -1632,6 +1698,53 @@ class H2Connection:
             assert not p_frames
 
         return frames, events + stream_events
+
+    def _reject_headers_over_quota(
+        self,
+        frame: HeadersFrame,
+        outcome: HeaderBlockQuotaOutcome,
+    ) -> tuple[list[Frame], list[Event]]:
+        """
+        Handle an HPACK-valid initial request whose decoded header list is
+        larger than the configured per-connection quota.
+
+        The request is ended with a RST_STREAM (a stream error, never a
+        connection error): no RequestReceived/DataReceived event is produced
+        and no headers or body are delivered. The HPACK decoder has already
+        processed the complete block, so its dynamic table is consistent and
+        later requests can reference entries added by this block.
+        """
+        self.config.logger.debug(
+            "Stream %d header list size %d exceeds request header quota %d; "
+            "resetting stream",
+            frame.stream_id, outcome.header_list_size, outcome.quota,
+        )
+
+        # Advance the connection state machine exactly as for an accepted
+        # HEADERS frame; on a server in SERVER_OPEN this is a no-op transition.
+        events = self.state_machine.process_input(
+            ConnectionInputs.RECV_HEADERS,
+        )
+
+        stream = self._get_or_create_stream(
+            frame.stream_id, AllowedStreamIDs(not self.config.client_side),
+        )
+        error_code = ErrorCodes.ENHANCE_YOUR_CALM
+        frames = stream.reject_initial_request(error_code)
+
+        event = RequestHeaderListSizeExceeded(
+            stream_id=frame.stream_id,
+            header_list_size=outcome.header_list_size,
+            limit=outcome.quota,
+            error_code=error_code,
+            remote_reset=False,
+            reason=(
+                f"Decoded header list size {outcome.header_list_size} bytes "
+                f"exceeds the per-connection request header quota of "
+                f"{outcome.quota} bytes"
+            ),
+        )
+        return frames, events + [event]
 
     def _receive_push_promise_frame(self, frame: PushPromiseFrame) -> tuple[list[Frame], list[Event]]:
         """

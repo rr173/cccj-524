@@ -192,3 +192,26 @@ class DenialOfServiceError(ProtocolError):
     #: The error code corresponds to this kind of
     #: :class:`ProtocolError <h2.exceptions.ProtocolError>`
     error_code = ErrorCodes.ENHANCE_YOUR_CALM
+
+
+class HeaderCompressionError(ProtocolError):
+    """
+    Emitted when a received header block cannot be decoded as valid HPACK.
+
+    Per RFC 7540 Section 4.3 a decoding error in a header block is a
+    connection error of type ``COMPRESSION_ERROR``: h2 terminates the whole
+    connection with a GOAWAY frame carrying
+    :data:`ErrorCodes.COMPRESSION_ERROR <h2.errors.ErrorCodes.COMPRESSION_ERROR>`
+    and re-raises this exception from
+    :meth:`H2Connection.receive_data <h2.connection.H2Connection.receive_data>`.
+
+    This is raised by the quota-aware request header decoder when the block is
+    malformed, including when the malformed element appears after the
+    configured header-list quota has already been crossed.
+
+    .. versionadded:: 4.5.0
+    """
+
+    #: The error code corresponds to this kind of
+    #: :class:`ProtocolError <h2.exceptions.ProtocolError>`
+    error_code = ErrorCodes.COMPRESSION_ERROR

@@ -142,6 +142,34 @@ class H2Configuration:
 
     :type normalize_inbound_headers: ``bool``
 
+    :param request_header_list_size_limit: An optional per-connection quota, in
+        bytes, for the decoded header-list size (measured per RFC 7540
+        Section 6.5.2 as the sum of ``32 + len(name) + len(value)`` for each
+        header field) of the *initial request* of an inbound new stream on a
+        server connection (``client_side=False``).
+
+        When set to a positive integer and the quota is exceeded by an
+        HPACK-valid header block, h2 does not deliver the request headers or
+        body: it returns a
+        :class:`RequestHeaderListSizeExceeded <h2.events.RequestHeaderListSizeExceeded>`
+        event (carrying the stream ID and the measured size) and automatically
+        sends a ``RST_STREAM`` frame for that stream, while the connection and
+        all other streams keep running.  The rejected block is still fully
+        decoded for HPACK state and validation purposes, so dynamic-table
+        entries added by it remain usable by later requests.
+
+        When ``None`` (the default), this feature is disabled and h2 keeps its
+        legacy behaviour: header blocks larger than the
+        ``SETTINGS_MAX_HEADER_LIST_SIZE`` limit (default 65536 bytes) raise
+        :class:`DenialOfServiceError <h2.exceptions.DenialOfServiceError>` and
+        tear down the whole connection with a GOAWAY.
+
+        The ``request_header_quota`` keyword is an alias for this parameter.
+
+        .. versionadded:: 4.5.0
+
+    :type request_header_list_size_limit: ``int`` or ``None``
+
     :param logger: A logger that conforms to the requirements for this module,
         those being no I/O and no context switches, which is needed in order
         to run in asynchronous operation.
@@ -176,6 +204,9 @@ class H2Configuration:
                  split_outbound_cookies: bool = False,
                  validate_inbound_headers: bool = True,
                  normalize_inbound_headers: bool = True,
+                 request_header_list_size_limit: int | None = None,
+                 request_header_quota: int | None = None,
+                 header_list_size_limit: int | None = None,
                  logger: DummyLogger | OutputLogger | None = None) -> None:
         self.client_side = client_side
         self.header_encoding = header_encoding
@@ -184,7 +215,70 @@ class H2Configuration:
         self.split_outbound_cookies = split_outbound_cookies
         self.validate_inbound_headers = validate_inbound_headers
         self.normalize_inbound_headers = normalize_inbound_headers
+
+        # ``request_header_quota`` and ``header_list_size_limit`` are aliases
+        # for the canonical ``request_header_list_size_limit``.
+        aliases = [
+            ("request_header_quota", request_header_quota),
+            ("header_list_size_limit", header_list_size_limit),
+        ]
+        for alias_name, alias_value in aliases:
+            if alias_value is None:
+                continue
+            if (request_header_list_size_limit is not None and
+                    alias_value != request_header_list_size_limit):
+                msg = (
+                    f"request_header_list_size_limit and {alias_name} must be "
+                    "the same value"
+                )
+                raise ValueError(msg)
+            request_header_list_size_limit = alias_value
+        self.request_header_list_size_limit = request_header_list_size_limit
+
         self.logger = logger or DummyLogger(__name__)
+
+    @property
+    def request_header_list_size_limit(self) -> int | None:
+        """
+        The per-connection quota, in bytes, for the decoded header-list size
+        of inbound initial requests on a server connection. ``None`` disables
+        stream-level quota rejection and preserves the legacy connection-wide
+        ``MAX_HEADER_LIST_SIZE`` enforcement.
+        """
+        return self._request_header_list_size_limit
+
+    @request_header_list_size_limit.setter
+    def request_header_list_size_limit(self, value: int | None) -> None:
+        if value is not None:
+            if isinstance(value, bool) or not isinstance(value, int):
+                msg = "request_header_list_size_limit must be an int or None"  # noqa: TRY004
+                raise ValueError(msg)
+            if value < 1:
+                msg = "request_header_list_size_limit must be a positive integer"
+                raise ValueError(msg)
+        self._request_header_list_size_limit = value
+
+    @property
+    def request_header_quota(self) -> int | None:
+        """
+        Alias for :attr:`request_header_list_size_limit`.
+        """
+        return self._request_header_list_size_limit
+
+    @request_header_quota.setter
+    def request_header_quota(self, value: int | None) -> None:
+        self.request_header_list_size_limit = value
+
+    @property
+    def header_list_size_limit(self) -> int | None:
+        """
+        Alias for :attr:`request_header_list_size_limit`.
+        """
+        return self._request_header_list_size_limit
+
+    @header_list_size_limit.setter
+    def header_list_size_limit(self, value: int | None) -> None:
+        self.request_header_list_size_limit = value
 
     @property
     def header_encoding(self) -> bool | str | None:

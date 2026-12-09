@@ -1,0 +1,121 @@
+{
+  "checks": [
+    {
+      "name": "in-flight stream 1 established (baseline point)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "representative block <= 768 KiB compressed",
+      "ok": true,
+      "detail": "720728 bytes"
+    },
+    {
+      "name": "received RST_STREAM for rejected stream 3",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "RST_STREAM(3) uses ENHANCE_YOUR_CALM (0x0b)",
+      "ok": true,
+      "detail": "code=11"
+    },
+    {
+      "name": "no GOAWAY on the rejected connection",
+      "ok": true,
+      "detail": "0 goaway frames"
+    },
+    {
+      "name": "service recorded explicit quota rejection with stream id and size",
+      "ok": true,
+      "detail": "{\"ev\": \"quota_rejected\", \"stream\": 3, \"header_list_size\": 531360784, \"limit\": 8192, \"error_code\": 11, \"pid\": 1729}"
+    },
+    {
+      "name": "stream 1 body completed and response END_STREAM received",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "service processed stream 1 request body and responded",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "stream 5 received response HEADERS",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "stream 5 referenced the HPACK entry added after quota crossing",
+      "ok": true,
+      "detail": "{\"ev\": \"stream5_done\", \"stream\": 5, \"late_entry\": \"good\", \"pid\": 1729}"
+    },
+    {
+      "name": "service process-tree RSS peak increment within 24 MiB",
+      "ok": true,
+      "detail": "delta=2884 KiB (2.82 MiB), budget=24576 KiB"
+    },
+    {
+      "name": "service process still alive after scenario",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "second connection received a legal response",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "service logged completion on second connection",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "malformed-after-overflow 'invalid_index' -> GOAWAY COMPRESSION_ERROR",
+      "ok": true,
+      "detail": "goaway_code=9"
+    },
+    {
+      "name": "'invalid_index' compression error explicitly reported",
+      "ok": true,
+      "detail": "Error decoding header block: Invalid table index 0"
+    },
+    {
+      "name": "malformed-after-overflow 'truncated_literal' -> GOAWAY COMPRESSION_ERROR",
+      "ok": true,
+      "detail": "goaway_code=9"
+    },
+    {
+      "name": "'truncated_literal' compression error explicitly reported",
+      "ok": true,
+      "detail": "Error decoding header block: Truncated header block"
+    },
+    {
+      "name": "malformed-after-overflow 'bad_huffman' -> GOAWAY COMPRESSION_ERROR",
+      "ok": true,
+      "detail": "goaway_code=9"
+    },
+    {
+      "name": "'bad_huffman' compression error explicitly reported",
+      "ok": true,
+      "detail": "Error decoding header block: Incomplete Huffman string"
+    },
+    {
+      "name": "service still accepts a legal connection after errors",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "metrics": {
+    "port": 37973,
+    "baseline_rss_kib": 15868,
+    "giant_block_bytes": 720728,
+    "reject_wall_s": 1.426,
+    "peak_rss_kib_in_window": 18752,
+    "rss_delta_kib": 2884,
+    "rss_delta_mib": 2.82,
+    "budget_kib": 24576,
+    "service_self_maxrss_kib": 20140
+  },
+  "ok": true
+}

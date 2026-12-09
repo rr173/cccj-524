@@ -1,0 +1,12 @@
+[service] {"ev": "listening", "port": 37973, "pid": 1729}
+[service] {"ev": "inflight_ready", "stream": 1, "headers": {":method": "POST", ":path": "/upload", ":scheme": "http", ":authority": "127.0.0.1", "content-length": "5"}, "pid": 1729}
+[service] {"ev": "quota_rejected", "stream": 3, "header_list_size": 531360784, "limit": 8192, "error_code": 11, "pid": 1729}
+[service] {"ev": "stream1_done", "stream": 1, "body": "hello", "pid": 1729}
+[service] {"ev": "stream5_request", "stream": 5, "late_entry": "good", "pid": 1729}
+[service] {"ev": "stream5_done", "stream": 5, "late_entry": "good", "pid": 1729}
+[service] {"ev": "generic_done", "stream": 1, "has_authority": true, "pid": 1729}
+[service] {"ev": "connection_error", "error": "Error decoding header block: Invalid table index 0", "code": 9, "pid": 1729}
+[service] {"ev": "connection_error", "error": "Error decoding header block: Truncated header block", "code": 9, "pid": 1729}
+[service] {"ev": "connection_error", "error": "Error decoding header block: Incomplete Huffman string", "code": 9, "pid": 1729}
+[service] {"ev": "generic_done", "stream": 1, "has_authority": true, "pid": 1729}
+[service] {"ev": "shutdown", "maxrss_kb": 20140, "pid": 1729}

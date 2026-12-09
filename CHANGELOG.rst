@@ -11,6 +11,26 @@ dev
 **API Changes (Backward Compatible)**
 
 - Support for Python 3.15 has been added.
+- Added an opt-in per-server-connection request header quota:
+  ``H2Configuration(request_header_list_size_limit=...)`` (alias
+  ``request_header_quota``), also settable on ``H2Connection``. When enabled
+  on a server connection, an HPACK-valid initial request whose RFC 7540
+  header-list size exceeds the quota is rejected with a
+  ``RequestHeaderListSizeExceeded`` event (carrying the stream ID, measured
+  size and limit) and an automatic ``RST_STREAM`` (``ENHANCE_YOUR_CALM``),
+  without delivering the request headers or body; the connection and other
+  streams keep running. The rejected header block is still fully processed by
+  the HPACK decoder, so dynamic-table entries it adds (including entries added
+  after the quota is crossed) remain usable by later requests. Malformed
+  HPACK in any block on a quota-enabled connection raises
+  ``HeaderCompressionError`` (a ``ProtocolError`` with
+  ``COMPRESSION_ERROR``) and tears down the connection with GOAWAY. When the
+  option is left at its default (``None``), the previous behaviour is
+  unchanged: oversized header lists raise ``DenialOfServiceError`` and the
+  whole connection receives GOAWAY.
+- Added ``h2.events.RequestHeaderListSizeExceeded`` (aliases
+  ``RequestHeaderQuotaExceeded`` and ``HeaderListSizeExceeded``) and
+  ``h2.exceptions.HeaderCompressionError``.
 
 **Bugfixes**
 

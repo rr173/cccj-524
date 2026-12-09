@@ -14,13 +14,12 @@ import binascii
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from .errors import ErrorCodes
 from .settings import ChangedSetting, SettingCodes, Settings, _setting_code_from_int
 
 if TYPE_CHECKING:  # pragma: no cover
     from hpack.struct import Header
     from hyperframe.frame import Frame
-
-    from .errors import ErrorCodes
 
 
 kw_only = {"kw_only": True}
@@ -86,6 +85,79 @@ class RequestReceived(Event):
 
     def __repr__(self) -> str:
         return f"<RequestReceived stream_id:{self.stream_id}, headers:{self.headers}>"
+
+
+@dataclass(**kw_only)
+class RequestHeaderListSizeExceeded(Event):
+    """
+    The ``RequestHeaderListSizeExceeded`` event is fired when an inbound
+    initial request on a server connection has a syntactically valid HPACK
+    header block whose decoded header-list size (as defined by RFC 7540
+    Section 6.5.2: the sum of ``32 + len(name) + len(value)`` per field) is
+    greater than the per-connection request header quota configured with
+    :attr:`H2Configuration.request_header_list_size_limit
+    <h2.config.H2Configuration.request_header_list_size_limit>`.
+
+    When this event is returned by
+    :meth:`H2Connection.receive_data <h2.connection.H2Connection.receive_data>`,
+    h2 has already queued a ``RST_STREAM`` frame for
+    :attr:`stream_id <RequestHeaderListSizeExceeded.stream_id>` (using
+    :attr:`error_code <RequestHeaderListSizeExceeded.error_code>`) and the
+    request's headers and any request body are never delivered as
+    :class:`RequestReceived` or :class:`DataReceived` events.  The connection
+    itself remains open and other streams continue normally.
+
+    The whole header block is still processed by the HPACK decoder, so any
+    dynamic-table entries it adds -- including entries added after the quota
+    was crossed -- are available to later requests on the same connection.
+
+    This event is only produced when the quota is explicitly enabled; with the
+    default configuration the legacy ``SETTINGS_MAX_HEADER_LIST_SIZE``
+    enforcement applies and an oversized block tears down the whole connection
+    with a GOAWAY.
+
+    .. versionadded:: 4.5.0
+    """
+
+    stream_id: int
+    """The Stream ID of the request that exceeded the quota."""
+
+    header_list_size: int
+    """The measured RFC 7540 header-list size of the complete header block."""
+
+    limit: int
+    """The configured quota in bytes that was exceeded."""
+
+    error_code: ErrorCodes | int = ErrorCodes.ENHANCE_YOUR_CALM
+    """
+    The error code used for the auto-generated ``RST_STREAM`` frame.
+    Defaults to :data:`ErrorCodes.ENHANCE_YOUR_CALM
+    <h2.errors.ErrorCodes.ENHANCE_YOUR_CALM>`, matching h2's existing
+    classification of oversized header lists.
+    """
+
+    remote_reset: bool = False
+    """
+    Whether the reset was triggered locally by h2.  Always ``False`` for this
+    event, which describes a local quota rejection.
+    """
+
+    reason: str = ""
+    """A human-readable description of why the request was rejected."""
+
+    def __repr__(self) -> str:
+        return (
+            f"<RequestHeaderListSizeExceeded stream_id:{self.stream_id}, "
+            f"header_list_size:{self.header_list_size}, limit:{self.limit}, "
+            f"error_code:{self.error_code!s}>"
+        )
+
+
+#: Alternative, shorter name for :class:`RequestHeaderListSizeExceeded`.
+RequestHeaderQuotaExceeded = RequestHeaderListSizeExceeded
+
+#: Alternative name emphasising the HTTP/2 header-list size metric.
+HeaderListSizeExceeded = RequestHeaderListSizeExceeded
 
 
 @dataclass(**kw_only)

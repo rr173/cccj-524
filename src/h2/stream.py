@@ -1220,6 +1220,27 @@ class H2Stream:
         rsf.error_code = error_code
         return [rsf]
 
+    def reject_initial_request(self, error_code: ErrorCodes | int) -> list[Frame]:
+        """
+        Reject the *initial request* of a freshly created inbound stream at the
+        connection policy layer (for example because its header list exceeds a
+        configured quota).
+
+        The stream state machine is advanced through ``RECV_HEADERS`` so that
+        the subsequent local ``RST_STREAM`` transition is legal, but the
+        ``RequestReceived`` event produced by that transition is deliberately
+        discarded: the caller emits its own explicit rejection event and never
+        delivers the request headers to the application.
+
+        :returns: The ``RST_STREAM`` frame to queue for sending.
+        """
+        self.config.logger.debug(
+            "Rejecting initial request on %r with error code: %d",
+            self, error_code,
+        )
+        self.state_machine.process_input(StreamInputs.RECV_HEADERS)
+        return self.reset_stream(error_code)
+
     def stream_reset(self, frame: RstStreamFrame) -> tuple[list[Frame], list[Event]]:
         """
         Handle a stream being reset remotely.

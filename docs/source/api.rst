@@ -35,6 +35,9 @@ Events
 .. autoclass:: h2.events.RequestReceived
    :members:
 
+.. autoclass:: h2.events.RequestHeaderListSizeExceeded
+   :members:
+
 .. autoclass:: h2.events.ResponseReceived
    :members:
 
@@ -145,6 +148,10 @@ Protocol Errors
    :members:
 
 .. autoclass:: h2.exceptions.DenialOfServiceError
+   :show-inheritance:
+   :members:
+
+.. autoclass:: h2.exceptions.HeaderCompressionError
    :show-inheritance:
    :members:
 
